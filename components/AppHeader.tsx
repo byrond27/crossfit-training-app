@@ -40,8 +40,32 @@ export default function AppHeader({
         </div>
         <div className="flex items-center gap-3">
           <Link
-            href="/miembros"
+            href="/"
             className="text-sm font-medium text-slate-600 hover:text-slate-900"
+          >
+            Generador
+          </Link>
+          <Link
+            href="/alumnos"
+            className="text-sm font-medium text-slate-600 hover:text-slate-900"
+          >
+            Alumnos
+          </Link>
+          <Link
+            href="/programas"
+            className="text-sm font-medium text-slate-600 hover:text-slate-900"
+          >
+            Programas
+          </Link>
+          <Link
+            href="/seguimiento"
+            className="text-sm font-medium text-slate-600 hover:text-slate-900"
+          >
+            Seguimiento
+          </Link>
+          <Link
+            href="/miembros"
+            className="hidden text-sm font-medium text-slate-600 hover:text-slate-900 sm:inline"
           >
             Miembros
           </Link>

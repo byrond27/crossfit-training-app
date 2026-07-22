@@ -1,8 +1,6 @@
 "use client";
 
-import { useState } from "react";
 import type {
-  BodyArea,
   GenerationConfig,
   Modality,
   MovementPattern,
@@ -10,12 +8,7 @@ import type {
   Horizon,
   GenerationMode,
 } from "@/lib/types";
-import {
-  AREA_LABEL,
-  MODALITY_LABEL,
-  PATTERN_LABEL,
-  PROFILE_LABEL,
-} from "@/lib/labels";
+import { MODALITY_LABEL, PATTERN_LABEL, PROFILE_LABEL } from "@/lib/labels";
 
 interface Props {
   config: GenerationConfig;
@@ -29,8 +22,7 @@ const HORIZONS: { value: Horizon; label: string }[] = [
   { value: "week", label: "Semana" },
   { value: "month", label: "Mes" },
 ];
-const DURATIONS = [45, 60, 75, 90, 120];
-const AREAS = Object.keys(AREA_LABEL) as BodyArea[];
+const DURATIONS = [45, 60, 75, 90];
 const MODALITIES: Modality[] = ["M", "G", "W"];
 const PATTERNS = Object.keys(PATTERN_LABEL) as MovementPattern[];
 
@@ -76,28 +68,17 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 export default function ConfigPanel({ config, setConfig, onGenerate }: Props) {
-  const [clientName, setClientName] = useState("");
-  const [clientAreas, setClientAreas] = useState<BodyArea[]>([]);
-
   const update = (patch: Partial<GenerationConfig>) => setConfig({ ...config, ...patch });
 
-  const toggleClientArea = (a: BodyArea) =>
-    setClientAreas((prev) => (prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a]));
+  // El atleta competidor no se rige por tiempo: se programa según la rutina.
+  const isCompetitor = config.profile === "competitor";
 
-  const addLimitation = () => {
-    if (!clientName.trim() || clientAreas.length === 0) return;
+  const changeProfile = (p: Profile) => {
     update({
-      limitations: [
-        ...config.limitations,
-        { clientName: clientName.trim(), areas: clientAreas },
-      ],
+      profile: p,
+      durationMin: p === "competitor" ? 120 : config.durationMin >= 120 ? 60 : config.durationMin,
     });
-    setClientName("");
-    setClientAreas([]);
   };
-
-  const removeLimitation = (i: number) =>
-    update({ limitations: config.limitations.filter((_, idx) => idx !== i) });
 
   return (
     <div className="space-y-5">
@@ -105,7 +86,7 @@ export default function ConfigPanel({ config, setConfig, onGenerate }: Props) {
         <Segmented
           options={PROFILES}
           value={config.profile}
-          onChange={(v) => update({ profile: v })}
+          onChange={changeProfile}
           render={(v) => PROFILE_LABEL[v]}
         />
       </Field>
@@ -120,18 +101,24 @@ export default function ConfigPanel({ config, setConfig, onGenerate }: Props) {
       </Field>
 
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Duración (min)">
-          <select
-            value={config.durationMin}
-            onChange={(e) => update({ durationMin: Number(e.target.value) })}
-            className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm"
-          >
-            {DURATIONS.map((d) => (
-              <option key={d} value={d}>
-                {d} min
-              </option>
-            ))}
-          </select>
+        <Field label="Duración">
+          {isCompetitor ? (
+            <div className="rounded-md bg-slate-100 px-3 py-1.5 text-sm text-slate-500">
+              Sin límite (según la rutina)
+            </div>
+          ) : (
+            <select
+              value={config.durationMin}
+              onChange={(e) => update({ durationMin: Number(e.target.value) })}
+              className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm"
+            >
+              {DURATIONS.map((d) => (
+                <option key={d} value={d}>
+                  {d} min
+                </option>
+              ))}
+            </select>
+          )}
         </Field>
         <Field label="Días / semana">
           <select
@@ -139,7 +126,7 @@ export default function ConfigPanel({ config, setConfig, onGenerate }: Props) {
             onChange={(e) => update({ trainingDaysPerWeek: Number(e.target.value) })}
             className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm"
           >
-            {[2, 3, 4, 5, 6].map((d) => (
+            {[3, 4, 5, 6].map((d) => (
               <option key={d} value={d}>
                 {d} días
               </option>
@@ -206,61 +193,9 @@ export default function ConfigPanel({ config, setConfig, onGenerate }: Props) {
         </div>
       )}
 
-      <Field label="Limitaciones por cliente">
-        <div className="space-y-2">
-          {config.limitations.length > 0 && (
-            <ul className="space-y-1">
-              {config.limitations.map((l, i) => (
-                <li
-                  key={i}
-                  className="flex items-center justify-between rounded-md bg-slate-100 px-2.5 py-1.5 text-sm"
-                >
-                  <span>
-                    <span className="font-medium">{l.clientName}</span>{" "}
-                    <span className="text-slate-500">
-                      ({l.areas.map((a) => AREA_LABEL[a]).join(", ")})
-                    </span>
-                  </span>
-                  <button
-                    onClick={() => removeLimitation(i)}
-                    className="text-slate-400 hover:text-red-500"
-                  >
-                    ✕
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <input
-            value={clientName}
-            onChange={(e) => setClientName(e.target.value)}
-            placeholder="Nombre del cliente"
-            className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm"
-          />
-          <div className="flex flex-wrap gap-1">
-            {AREAS.map((a) => (
-              <button
-                key={a}
-                onClick={() => toggleClientArea(a)}
-                className={`rounded px-2 py-0.5 text-xs ${
-                  clientAreas.includes(a)
-                    ? "bg-red-500 text-white"
-                    : "bg-white text-slate-500 ring-1 ring-slate-200"
-                }`}
-              >
-                {AREA_LABEL[a]}
-              </button>
-            ))}
-          </div>
-          <button
-            onClick={addLimitation}
-            disabled={!clientName.trim() || clientAreas.length === 0}
-            className="w-full rounded-md border border-slate-300 py-1.5 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-          >
-            + Agregar limitación
-          </button>
-        </div>
-      </Field>
+      <p className="text-xs text-slate-400">
+        Las limitaciones por lesión se configuran en el perfil de cada alumno (sección Alumnos).
+      </p>
 
       <button
         onClick={onGenerate}

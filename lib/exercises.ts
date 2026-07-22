@@ -626,6 +626,24 @@ export const EXERCISES: Exercise[] = [
     level: "beginner", highSkill: false, highImpact: false,
     equipment: ["bodyweight"], unit: "seconds", roles: ["cooldown"], contraindications: [],
   },
+
+  // ---- Movimientos intermedios para cadenas de escalado ----
+  {
+    id: "knees_to_elbows", name: "Knees-to-elbows",
+    description: "Colgado de la barra, llevar las rodillas a los codos. Escala intermedia del toes-to-bar.",
+    modality: "G", pattern: "core", muscles: ["abdomen", "flexores cadera"],
+    level: "intermediate", highSkill: false, highImpact: false,
+    equipment: ["pullup_bar"], unit: "reps", roles: ["wod", "skill"],
+    contraindications: ["shoulder"],
+  },
+  {
+    id: "v_up", name: "V-up",
+    description: "Abdominal en V tocando manos y pies arriba. Core sin barra, escala accesible.",
+    modality: "G", pattern: "core", muscles: ["abdomen"],
+    level: "beginner", highSkill: false, highImpact: false,
+    equipment: ["bodyweight"], unit: "reps", roles: ["wod"],
+    contraindications: ["lower_back", "neck"],
+  },
 ];
 
 export const EXERCISE_BY_ID: Record<string, Exercise> = Object.fromEntries(
@@ -635,3 +653,60 @@ export const EXERCISE_BY_ID: Record<string, Exercise> = Object.fromEntries(
 export function getExercise(id: string): Exercise | undefined {
   return EXERCISE_BY_ID[id];
 }
+
+// Cadena de escalado por ejercicio: [Intermedio, Escalado].
+// El Rx es el propio ejercicio. La idea (pedida por el coach) es que cada nivel
+// use un MOVIMIENTO distinto acorde a la dificultad, no solo menos repeticiones.
+// Los movimientos que no están aquí son fundamentales: escalan por reps/rango.
+export const SCALING: Record<string, [string, string]> = {
+  // Core
+  toes_to_bar: ["knees_to_elbows", "v_up"],
+  knees_to_elbows: ["hanging_knee_raise", "v_up"],
+  hanging_knee_raise: ["v_up", "situp"],
+
+  // Tracción vertical
+  ring_muscle_up: ["bar_muscle_up", "c2b"],
+  bar_muscle_up: ["c2b", "pullup"],
+  c2b: ["pullup", "ring_row"],
+  pullup: ["ring_row", "ring_row"],
+  rope_climb: ["pullup", "ring_row"],
+
+  // Empuje vertical
+  hspu: ["pike_pushup", "pushup"],
+  pike_pushup: ["pushup", "knee_pushup"],
+  handstand_walk: ["wall_walk", "pike_pushup"],
+  wall_walk: ["pike_pushup", "pushup"],
+  ring_dip: ["box_dip", "pushup"],
+
+  // Empuje horizontal
+  pushup: ["knee_pushup", "knee_pushup"],
+
+  // Sentadilla
+  pistol: ["walking_lunge", "air_squat"],
+  overhead_squat: ["front_squat", "goblet_squat"],
+  front_squat: ["goblet_squat", "air_squat"],
+  back_squat: ["goblet_squat", "air_squat"],
+  thruster: ["db_thruster", "goblet_squat"],
+  wall_ball: ["goblet_squat", "air_squat"],
+  box_jump: ["box_stepup", "box_stepup"],
+
+  // Levantamiento olímpico
+  snatch: ["power_snatch", "db_snatch"],
+  power_snatch: ["db_snatch", "db_snatch"],
+  clean: ["power_clean", "db_clean"],
+  clean_jerk: ["power_clean", "db_clean"],
+  power_clean: ["db_clean", "db_clean"],
+
+  // Press
+  push_jerk: ["push_press", "db_press"],
+  push_press: ["strict_press", "db_press"],
+  strict_press: ["db_press", "db_press"],
+
+  // Bisagra
+  sdhp: ["kb_swing", "kb_swing"],
+
+  // Locomoción / metabólico
+  double_under: ["single_under", "single_under"],
+  burpee: ["updown", "updown"],
+  box_stepup: ["box_stepup", "box_stepup"],
+};

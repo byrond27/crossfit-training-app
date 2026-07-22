@@ -1,6 +1,7 @@
 import {
   EXERCISES,
   getExercise,
+  SCALING,
 } from "./exercises";
 import { mulberry32, pick, shuffle, type Rng } from "./rng";
 import { DAY_NAMES, MODALITY_LABEL, PATTERN_LABEL, TIME_DOMAIN_LABEL } from "./labels";
@@ -8,6 +9,7 @@ import type {
   BlockItem,
   Exercise,
   GenerationConfig,
+  Level,
   Modality,
   MovementPattern,
   Plan,
@@ -56,6 +58,16 @@ function allowedForProfile(ex: Exercise, profile: Profile): boolean {
     if (ex.level === "advanced") return false;
   }
   return true;
+}
+
+const LEVEL_RANK: Record<Level, number> = { beginner: 0, intermediate: 1, advanced: 2 };
+
+function profileLevel(profile: Profile): Level {
+  return profile === "competitor" ? "advanced" : profile === "beginner" ? "beginner" : "intermediate";
+}
+
+function allowedForLevel(ex: Exercise, level: Level): boolean {
+  return LEVEL_RANK[ex.level] <= LEVEL_RANK[level];
 }
 
 function allowedForLimitations(ex: Exercise, areas: string[]): boolean {
@@ -273,20 +285,24 @@ function formatHeadline(
 // ---------------------------------------------------------------------------
 // Escalados: genera hasta 3 niveles (Rx / Intermedio / Escalado)
 // ---------------------------------------------------------------------------
-function scaleItems(items: BlockItem[], factor: number, swapEasier: boolean): BlockItem[] {
+// Escala cada item cambiando el MOVIMIENTO según el nivel (usa SCALING):
+// level 0 = Rx (mismo), 1 = Intermedio, 2 = Escalado. factor reduce el volumen.
+function scaleItems(items: BlockItem[], level: 0 | 1 | 2, factor: number): BlockItem[] {
   return items.map((it) => {
-    const ex = getExercise(it.exerciseId)!;
-    let targetEx = ex;
-    if (swapEasier && ex.scaleEasierId) {
-      const easier = getExercise(ex.scaleEasierId);
-      if (easier) targetEx = easier;
+    let targetId = it.exerciseId;
+    if (level > 0) {
+      const chain = SCALING[it.exerciseId];
+      if (chain) targetId = chain[level - 1];
     }
-    const scaled: BlockItem = { exerciseId: targetEx.id };
+    const target = getExercise(targetId) ?? getExercise(it.exerciseId);
+    const swapped = (target?.id ?? it.exerciseId) !== it.exerciseId;
+    const scaled: BlockItem = { exerciseId: target?.id ?? it.exerciseId };
     if (it.reps !== undefined) scaled.reps = Math.max(3, Math.round(it.reps * factor));
     if (it.calories !== undefined) scaled.calories = Math.max(6, Math.round(it.calories * factor));
-    if (it.distance !== undefined) scaled.distance = Math.max(100, Math.round((it.distance * factor) / 50) * 50);
+    if (it.distance !== undefined)
+      scaled.distance = Math.max(100, Math.round((it.distance * factor) / 50) * 50);
     if (it.seconds !== undefined) scaled.seconds = it.seconds;
-    if (targetEx.id === ex.id && it.load) scaled.load = it.load;
+    if (!swapped && it.load) scaled.load = it.load;
     return scaled;
   });
 }
@@ -297,8 +313,8 @@ function buildScalings(items: BlockItem[], profile: Profile): ScaledPrescription
       { level: "Rx", items, note: "Versión base — prioriza rango y técnica." },
       {
         level: "Scaled",
-        items: scaleItems(items, 0.6, true),
-        note: "Más ligero: menos repeticiones y movimientos más simples.",
+        items: scaleItems(items, 1, 0.7),
+        note: "Movimiento más simple y menos repeticiones.",
       },
     ];
   }
@@ -306,13 +322,13 @@ function buildScalings(items: BlockItem[], profile: Profile): ScaledPrescription
     { level: "Rx", items, note: "Cargas y estándares completos." },
     {
       level: "Intermediate",
-      items: scaleItems(items, 0.75, false),
-      note: "Menos volumen y cargas moderadas.",
+      items: scaleItems(items, 1, 0.8),
+      note: "Movimiento intermedio, algo menos de volumen.",
     },
     {
       level: "Scaled",
-      items: scaleItems(items, 0.55, true),
-      note: "Movimientos escalados, foco en mantener el estímulo.",
+      items: scaleItems(items, 2, 0.6),
+      note: "Movimiento escalado, mantiene el estímulo.",
     },
   ];
 }
@@ -466,6 +482,61 @@ function buildWarmup(
   };
 }
 
+// WEIGHTLIFTING: el levantamiento del día (barra/olímpico) con esquema set×tiempo,
+// como en el tablero real ("Every 1:30 × 7 sets: 3 Power Clean @85%").
+function buildWeightlifting(
+  rng: Rng,
+  theme: Theme,
+  config: GenerationConfig,
+  history: History,
+  day: number,
+  limitationAreas: string[]
+): SimpleBlock | undefined {
+  const profile = config.profile;
+  const target = config.level ?? profileLevel(profile);
+  const isBarbellLift = (e: Exercise) =>
+    e.equipment.includes("barbell") &&
+    (e.roles.includes("strength") || e.roles.includes("skill") || e.pattern === "olympic") &&
+    allowedForProfile(e, profile) &&
+    allowedForLimitations(e, limitationAreas);
+  let barbell = EXERCISES.filter((e) => isBarbellLift(e) && allowedForLevel(e, target));
+  if (barbell.length === 0) barbell = EXERCISES.filter(isBarbellLift);
+  if (barbell.length === 0) return undefined;
+  const themed = barbell.filter((e) => e.pattern === theme.pattern);
+  const ex = chooseExercise(rng, themed.length ? themed : barbell, history, day);
+  if (!ex) return undefined;
+  history.exercise[ex.id] = day;
+
+  let scheme: string;
+  if (profile === "competitor") {
+    scheme = pick(rng, [
+      "Every 1:30 × 7 sets: 3 reps @ 80-85%",
+      "6 sets: 3-3-2-2-1-1 (subiendo)",
+      "Every 2:00 × 5 sets: 2 reps @ 85%",
+      "5 × 2 @ 85% 1RM",
+      "Build to a heavy single",
+    ]);
+  } else if (profile === "beginner") {
+    // El principiante no tiene 1RM probado: se trabaja por técnica/carga ligera.
+    scheme = pick(rng, ["5 × 5 técnico (carga ligera)", "4 × 6 enfocado en mecánica"]);
+  } else {
+    scheme = pick(rng, [
+      "5 × 5 @ 75% 1RM",
+      "5 × 3 @ 80% 1RM",
+      "4 × 3 @ 80-85% 1RM",
+      "3 × 5 @ 75% 1RM",
+    ]);
+  }
+
+  return {
+    title: "Weightlifting",
+    items: [{ exerciseId: ex.id, note: scheme }],
+    note: "Levantamiento del día — prioriza técnica; sube carga si se mantiene.",
+  };
+}
+
+// STRENGTH: fuerza accesoria en rondas (contrasta con el levantamiento),
+// como "Strength - 3 Rondas: 5 Chin-ups / 10 Barbell Row / 10 Curls".
 function buildStrength(
   rng: Rng,
   theme: Theme,
@@ -475,42 +546,39 @@ function buildStrength(
   limitationAreas: string[]
 ): SimpleBlock | undefined {
   const profile = config.profile;
-  let pool = EXERCISES.filter(
+  const pool = EXERCISES.filter(
     (e) =>
-      e.roles.includes("strength") &&
+      (e.roles.includes("strength") || e.roles.includes("wod")) &&
       allowedForProfile(e, profile) &&
       allowedForLimitations(e, limitationAreas) &&
-      (e.pattern === theme.pattern || e.modality === theme.modality)
+      e.pattern !== theme.pattern &&
+      e.pattern !== "olympic" &&
+      e.modality !== "M"
   );
-  if (pool.length === 0) {
-    pool = EXERCISES.filter(
-      (e) =>
-        e.roles.includes("strength") &&
-        allowedForProfile(e, profile) &&
-        allowedForLimitations(e, limitationAreas)
-    );
+  const rounds = profile === "competitor" ? pick(rng, [3, 4]) : 3;
+  const count = pick(rng, [2, 3]);
+  const picks: Exercise[] = [];
+  const usedPatterns = new Set<string>();
+  for (const ex of shuffle(rng, pool)) {
+    if (picks.length >= count) break;
+    if (usedPatterns.has(ex.pattern)) continue;
+    usedPatterns.add(ex.pattern);
+    picks.push(ex);
+    history.exercise[ex.id] = day;
   }
-  const ex = chooseExercise(rng, pool, history, day);
-  if (!ex) return undefined;
-  history.exercise[ex.id] = day;
+  if (picks.length === 0) return undefined;
 
-  let scheme: string;
-  let note: string;
-  if (profile === "competitor") {
-    scheme = pick(rng, ["5 x 3 @ 80-85% 1RM", "4 x 5 @ 75% 1RM", "6 x 2 @ 85% 1RM", "5 x 5 pesado"]);
-    note = "Fuerza — descansos completos (2-3 min). Registra cargas.";
-  } else if (profile === "beginner") {
-    scheme = pick(rng, ["3 x 8 técnico", "4 x 6 carga ligera", "3 x 10 mecánica"]);
-    note = "Técnica ante todo — carga controlada, sin fallo.";
-  } else {
-    scheme = pick(rng, ["5 x 5", "4 x 6 @ moderado", "3 x 8"]);
-    note = "Fuerza — sube carga si la técnica se mantiene.";
-  }
+  const items = picks.map((ex) => ({
+    exerciseId: ex.id,
+    reps: ex.unit === "reps" ? pick(rng, [8, 10, 12]) : undefined,
+    distance: ex.unit === "meters" ? pick(rng, [20, 30]) : undefined,
+    seconds: ex.unit === "seconds" ? 30 : undefined,
+  }));
 
   return {
-    title: profile === "beginner" ? "Técnica / Fuerza" : "Fuerza",
-    items: [{ exerciseId: ex.id, note: scheme }],
-    note,
+    title: `Strength — ${rounds} rondas`,
+    items,
+    note: "Accesorio: control y buena técnica, descanso corto entre rondas.",
   };
 }
 
@@ -521,19 +589,42 @@ function buildSkill(
   day: number,
   limitationAreas: string[]
 ): SimpleBlock | undefined {
-  const pool = EXERCISES.filter(
+  const target = config.level ?? profileLevel(config.profile);
+  let pool = EXERCISES.filter(
     (e) =>
       e.roles.includes("skill") &&
       allowedForProfile(e, config.profile) &&
-      allowedForLimitations(e, limitationAreas)
+      allowedForLimitations(e, limitationAreas) &&
+      allowedForLevel(e, target)
   );
+  // Fallback: práctica de movimientos fundamentales
+  if (pool.length === 0) {
+    pool = EXERCISES.filter(
+      (e) =>
+        ["air_squat", "wall_walk", "ring_row", "box_stepup", "pike_pushup"].includes(e.id) &&
+        allowedForLimitations(e, limitationAreas)
+    );
+  }
   const ex = chooseExercise(rng, pool, history, day);
   if (!ex) return undefined;
   history.exercise[ex.id] = day;
+
+  // Nota con progresión para quien aún no domina el movimiento.
+  let note = "Práctica técnica 8-10 min, sin llegar al fallo.";
+  const chain = SCALING[ex.id];
+  if (chain) {
+    const a = getExercise(chain[0])?.name;
+    const b = getExercise(chain[1])?.name;
+    if (a && b)
+      note +=
+        a === b
+          ? ` Progresión si aún no lo dominas: ${a}.`
+          : ` Progresión si aún no lo dominas: ${a} → ${b}.`;
+  }
   return {
-    title: "Habilidad",
-    items: [{ exerciseId: ex.id, note: "Práctica técnica 8-10 min, sin llegar al fallo." }],
-    note: "Trabajo de destreza gimnástica u olímpica.",
+    title: "Skill",
+    items: [{ exerciseId: ex.id, note }],
+    note: "Trabajo de destreza acorde al nivel.",
   };
 }
 
@@ -551,10 +642,19 @@ function buildCooldown(rng: Rng, wod: WodBlock): SimpleBlock {
 // Decide qué bloques entran según duración y perfil
 // ---------------------------------------------------------------------------
 function planBlocks(profile: Profile, durationMin: number) {
-  const includeStrength =
-    profile === "competitor" || (profile === "class" && durationMin >= 75) || profile === "beginner";
-  const includeSkill = profile === "competitor" && durationMin >= 90;
-  return { includeStrength, includeSkill };
+  if (profile === "competitor") {
+    // El competidor no se rige por tiempo: siempre sesión completa.
+    return { weightlifting: true, skill: true, strength: true };
+  }
+  if (profile === "beginner") {
+    return { weightlifting: durationMin >= 60, skill: true, strength: durationMin >= 75 };
+  }
+  // clase normal
+  return {
+    weightlifting: durationMin >= 60,
+    skill: durationMin >= 60,
+    strength: durationMin >= 75,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -573,15 +673,17 @@ function buildSession(
 
   const theme = chooseTheme(rng, history, day, config);
 
-  const wod = buildWod(rng, theme, config, history, day, limitationAreas);
-  const { includeStrength, includeSkill } = planBlocks(config.profile, config.durationMin);
-
-  const strength = includeStrength
-    ? buildStrength(rng, theme, config, history, day, limitationAreas)
+  const blocks = planBlocks(config.profile, config.durationMin);
+  const weightlifting = blocks.weightlifting
+    ? buildWeightlifting(rng, theme, config, history, day, limitationAreas)
     : undefined;
-  const skill = includeSkill
+  const skill = blocks.skill
     ? buildSkill(rng, config, history, day, limitationAreas)
     : undefined;
+  const strength = blocks.strength
+    ? buildStrength(rng, theme, config, history, day, limitationAreas)
+    : undefined;
+  const wod = buildWod(rng, theme, config, history, day, limitationAreas);
   const warmup = buildWarmup(rng, wod, config.profile, limitationAreas);
   const cooldown = buildCooldown(rng, wod);
 
@@ -610,8 +712,9 @@ function buildSession(
       TIME_DOMAIN_LABEL[theme.timeDomain],
     ],
     warmup,
-    strength,
+    weightlifting,
     skill,
+    strength,
     wod,
     cooldown,
   };

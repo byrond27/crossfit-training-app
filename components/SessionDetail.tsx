@@ -1,28 +1,29 @@
 "use client";
 
-import { useState } from "react";
 import type {
   BlockItem,
-  ClientLimitation,
   Profile,
   ScaledPrescription,
   Session,
   SimpleBlock,
 } from "@/lib/types";
-import { itemText, exerciseDescription, exerciseName } from "@/lib/render";
-import { FORMAT_LABEL, SCALE_LABEL } from "@/lib/labels";
+import { itemText, exerciseDescription, exerciseName, exerciseVideo } from "@/lib/render";
+import { SCALE_LABEL } from "@/lib/labels";
 import { alternativesFor } from "@/lib/engine";
 import { getExercise } from "@/lib/exercises";
+
+type QtyField = "reps" | "distance" | "calories";
 
 interface Props {
   session: Session;
   limitationAreas: string[];
-  onSwap: (sessionId: string, itemIndex: number, newId: string) => void;
-  onReps: (
+  onSwap: (sessionId: string, levelIndex: number, itemIndex: number, newId: string) => void;
+  onQty: (
     sessionId: string,
     levelIndex: number,
     itemIndex: number,
-    reps: number
+    field: QtyField,
+    value: number
   ) => void;
 }
 
@@ -37,9 +38,7 @@ function Tag({ children }: { children: React.ReactNode }) {
 function SimpleBlockView({ block }: { block: SimpleBlock }) {
   return (
     <div className="print-break rounded-lg border border-slate-200 bg-white p-4">
-      <div className="mb-2 flex items-baseline justify-between">
-        <h4 className="font-semibold text-slate-800">{block.title}</h4>
-      </div>
+      <h4 className="mb-2 font-semibold text-slate-800">{block.title}</h4>
       <ul className="space-y-1.5">
         {block.items.map((it, i) => (
           <li key={i} className="text-sm text-slate-700">
@@ -52,59 +51,104 @@ function SimpleBlockView({ block }: { block: SimpleBlock }) {
   );
 }
 
+// Editor de un ejercicio del WOD: cantidad (input) + ejercicio (dropdown siempre visible).
+function ItemEditor({
+  it,
+  onSwap,
+  onQty,
+  profile,
+  limitationAreas,
+}: {
+  it: BlockItem;
+  onSwap: (newId: string) => void;
+  onQty: (field: QtyField, value: number) => void;
+  profile: Profile;
+  limitationAreas: string[];
+}) {
+  const ex = getExercise(it.exerciseId);
+  const alts = alternativesFor(it.exerciseId, profile, limitationAreas);
+
+  const field: QtyField | null =
+    it.reps !== undefined
+      ? "reps"
+      : it.distance !== undefined
+      ? "distance"
+      : it.calories !== undefined
+      ? "calories"
+      : null;
+  const qtyVal = it.reps ?? it.distance ?? it.calories ?? 0;
+  const unit = it.distance !== undefined ? "m" : it.calories !== undefined ? "cal" : "";
+
+  return (
+    <li className="flex flex-wrap items-center gap-1.5">
+      {field && (
+        <span className="flex items-center gap-0.5">
+          <input
+            type="number"
+            value={qtyVal}
+            min={1}
+            onChange={(e) => onQty(field, Number(e.target.value))}
+            className="no-print w-14 rounded-md border border-slate-300 px-1.5 py-1 text-sm"
+            aria-label="cantidad"
+          />
+          {unit && <span className="text-[11px] text-slate-400">{unit}</span>}
+        </span>
+      )}
+      <select
+        value={it.exerciseId}
+        onChange={(e) => onSwap(e.target.value)}
+        className="no-print min-w-[150px] flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-sm"
+        aria-label="ejercicio"
+      >
+        <option value={it.exerciseId}>{ex?.name ?? it.exerciseId}</option>
+        {alts.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name}
+          </option>
+        ))}
+      </select>
+      {it.load && <span className="w-full text-[11px] text-slate-400">{it.load}</span>}
+      {/* Versión para imprimir (sin controles) */}
+      <span className="hidden text-sm print:inline">{itemText(it)}</span>
+    </li>
+  );
+}
+
 function ScalingView({
-  sessionId,
   scaling,
   levelIndex,
-  editable,
   limitationAreas,
   profile,
   onSwap,
-  onReps,
+  onQty,
 }: {
-  sessionId: string;
   scaling: ScaledPrescription;
   levelIndex: number;
-  editable: boolean;
   limitationAreas: string[];
   profile: Profile;
-  onSwap: Props["onSwap"];
-  onReps: Props["onReps"];
+  onSwap: (levelIndex: number, itemIndex: number, newId: string) => void;
+  onQty: (levelIndex: number, itemIndex: number, field: QtyField, value: number) => void;
 }) {
   const isRx = scaling.level === "Rx";
   return (
     <div
       className={`rounded-lg border p-3 ${
-        isRx ? "border-orange-300 bg-orange-50/50" : "border-slate-200 bg-slate-50/50"
+        isRx ? "border-orange-300 bg-orange-50/60" : "border-slate-200 bg-slate-50/60"
       }`}
     >
       <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
         {SCALE_LABEL[scaling.level]}
       </div>
-      <ul className="space-y-1.5">
-        {scaling.items.map((it: BlockItem, i) => (
-          <li key={i} className="flex flex-wrap items-center gap-2 text-sm text-slate-800">
-            {editable && it.reps !== undefined ? (
-              <input
-                type="number"
-                value={it.reps}
-                min={1}
-                onChange={(e) => onReps(sessionId, levelIndex, i, Number(e.target.value))}
-                className="no-print w-14 rounded border border-slate-300 px-1.5 py-0.5 text-sm"
-              />
-            ) : null}
-            <span className="font-medium">{itemText(it)}</span>
-            {editable && isRx ? (
-              <SwapControl
-                sessionId={sessionId}
-                itemIndex={i}
-                currentId={it.exerciseId}
-                profile={profile}
-                limitationAreas={limitationAreas}
-                onSwap={onSwap}
-              />
-            ) : null}
-          </li>
+      <ul className="space-y-2">
+        {scaling.items.map((it, i) => (
+          <ItemEditor
+            key={i}
+            it={it}
+            profile={profile}
+            limitationAreas={limitationAreas}
+            onSwap={(newId) => onSwap(levelIndex, i, newId)}
+            onQty={(field, value) => onQty(levelIndex, i, field, value)}
+          />
         ))}
       </ul>
       {scaling.note && <p className="mt-2 text-xs text-slate-500">{scaling.note}</p>}
@@ -112,65 +156,7 @@ function ScalingView({
   );
 }
 
-function SwapControl({
-  sessionId,
-  itemIndex,
-  currentId,
-  profile,
-  limitationAreas,
-  onSwap,
-}: {
-  sessionId: string;
-  itemIndex: number;
-  currentId: string;
-  profile: Profile;
-  limitationAreas: string[];
-  onSwap: Props["onSwap"];
-}) {
-  const [open, setOpen] = useState(false);
-  const alts = alternativesFor(currentId, profile, limitationAreas);
-  if (alts.length === 0) return null;
-  return (
-    <span className="no-print relative">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        className="rounded border border-slate-300 px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-100"
-        title="Cambiar ejercicio"
-      >
-        cambiar ▾
-      </button>
-      {open && (
-        <select
-          autoFocus
-          className="ml-1 rounded border border-slate-300 px-1 py-0.5 text-xs"
-          defaultValue=""
-          onChange={(e) => {
-            if (e.target.value) {
-              onSwap(sessionId, itemIndex, e.target.value);
-              setOpen(false);
-            }
-          }}
-        >
-          <option value="" disabled>
-            Elegir…
-          </option>
-          {alts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-      )}
-    </span>
-  );
-}
-
-export default function SessionDetail({
-  session,
-  limitationAreas,
-  onSwap,
-  onReps,
-}: Props) {
+export default function SessionDetail({ session, limitationAreas, onSwap, onQty }: Props) {
   if (session.isRest) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-slate-500">
@@ -199,29 +185,35 @@ export default function SessionDetail({
       </div>
 
       {session.warmup && <SimpleBlockView block={session.warmup} />}
-      {session.strength && <SimpleBlockView block={session.strength} />}
+      {session.weightlifting && <SimpleBlockView block={session.weightlifting} />}
       {session.skill && <SimpleBlockView block={session.skill} />}
+      {session.strength && <SimpleBlockView block={session.strength} />}
 
       {wod && (
         <div className="print-break rounded-lg border-2 border-orange-300 bg-white p-4">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h4 className="text-lg font-bold text-slate-900">WOD</h4>
+            <h4 className="text-lg font-bold text-slate-900">WOD (Conditioning)</h4>
             <span className="rounded-md bg-slate-900 px-2.5 py-1 text-sm font-semibold text-white">
-              {FORMAT_LABEL[wod.format]} · {wod.headline}
+              {wod.headline}
             </span>
           </div>
+          <p className="no-print mb-2 text-xs text-slate-400">
+            Edita la cantidad en el recuadro y cambia el ejercicio en el menú de cada línea.
+          </p>
           <div className="grid gap-3 md:grid-cols-3">
             {wod.scalings.map((sc, li) => (
               <ScalingView
                 key={sc.level}
-                sessionId={session.id}
                 scaling={sc}
                 levelIndex={li}
-                editable={li === 0}
                 limitationAreas={limitationAreas}
                 profile={session.profile}
-                onSwap={onSwap}
-                onReps={onReps}
+                onSwap={(levelIndex, itemIndex, newId) =>
+                  onSwap(session.id, levelIndex, itemIndex, newId)
+                }
+                onQty={(levelIndex, itemIndex, field, value) =>
+                  onQty(session.id, levelIndex, itemIndex, field, value)
+                }
               />
             ))}
           </div>
@@ -240,7 +232,6 @@ export default function SessionDetail({
 
       {session.cooldown && <SimpleBlockView block={session.cooldown} />}
 
-      {/* Explicación de movimientos (nombre en inglés + descripción en español) */}
       <details className="no-print rounded-lg border border-slate-200 bg-white p-3">
         <summary className="cursor-pointer text-sm font-medium text-slate-600">
           Ver explicación de los movimientos
@@ -252,7 +243,17 @@ export default function SessionDetail({
                 {getExercise(id)?.modality ?? "?"}
               </div>
               <div>
-                <div className="text-sm font-semibold text-slate-800">{exerciseName(id)}</div>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-slate-800">{exerciseName(id)}</span>
+                  <a
+                    href={exerciseVideo(id)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-100"
+                  >
+                    ▶ Ver video
+                  </a>
+                </div>
                 <div className="text-xs text-slate-500">{exerciseDescription(id)}</div>
               </div>
             </div>
@@ -267,8 +268,9 @@ function uniqueExerciseIds(session: Session): string[] {
   const ids = new Set<string>();
   const add = (b?: SimpleBlock) => b?.items.forEach((i) => ids.add(i.exerciseId));
   add(session.warmup);
-  add(session.strength);
+  add(session.weightlifting);
   add(session.skill);
+  add(session.strength);
   add(session.cooldown);
   session.wod?.scalings[0]?.items.forEach((i) => ids.add(i.exerciseId));
   return Array.from(ids);

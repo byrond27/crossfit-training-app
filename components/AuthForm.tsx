@@ -23,35 +23,32 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
     setInfo(null);
     setLoading(true);
 
-    if (isLogin) {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) {
-        setError(traducir(error.message));
-        setLoading(false);
-        return;
-      }
-      router.push("/");
-      router.refresh();
-    } else {
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: { data: { full_name: fullName } },
-      });
-      if (error) {
-        setError(traducir(error.message));
-        setLoading(false);
-        return;
-      }
-      if (data.session) {
+    try {
+      if (isLogin) {
+        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
         router.push("/");
         router.refresh();
       } else {
-        setInfo(
-          "Cuenta creada. Revisa tu correo para confirmarla y luego inicia sesión."
-        );
-        setLoading(false);
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { full_name: fullName } },
+        });
+        if (error) throw error;
+        if (data.session) {
+          router.push("/");
+          router.refresh();
+        } else {
+          setInfo(
+            "Cuenta creada. Revisa tu correo para confirmarla y luego inicia sesión."
+          );
+          setLoading(false);
+        }
       }
+    } catch (err) {
+      setError(traducir(mensajeDeError(err)));
+      setLoading(false);
     }
   };
 
@@ -152,7 +149,20 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
   );
 }
 
+function mensajeDeError(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object") {
+    const e = err as { message?: string; error_description?: string; name?: string };
+    return e.message || e.error_description || e.name || "";
+  }
+  return "";
+}
+
 function traducir(msg: string): string {
+  if (!msg || msg === "{}")
+    return "No se pudo conectar con el servidor. Revisa tu conexión, VPN o DNS.";
+  if (/fetch|network|resolve|load failed|conexi|ERR_/i.test(msg))
+    return "No se pudo conectar con Supabase. Revisa tu conexión, VPN corporativa o DNS del navegador.";
   if (/Invalid login credentials/i.test(msg)) return "Correo o contraseña incorrectos.";
   if (/already registered/i.test(msg)) return "Ese correo ya está registrado.";
   if (/Email not confirmed/i.test(msg)) return "Debes confirmar tu correo antes de entrar.";

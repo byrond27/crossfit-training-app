@@ -90,6 +90,7 @@ export interface ClientLimitation {
 
 export interface GenerationConfig {
   profile: Profile;
+  level?: Level; // nivel del alumno (limita la dificultad de skill/levantamiento)
   horizon: Horizon;
   durationMin: number; // duración objetivo de cada sesión
   mode: GenerationMode;
@@ -163,9 +164,10 @@ export interface Session {
   durationMin: number;
   focusTags: string[]; // etiquetas de énfasis (modalidad/patrón/dominio)
   warmup?: SimpleBlock;
-  strength?: SimpleBlock;
+  weightlifting?: SimpleBlock; // levantamiento (barra/olímpico) con esquema set×tiempo
   skill?: SimpleBlock;
-  wod?: WodBlock;
+  strength?: SimpleBlock; // fuerza accesoria
+  wod?: WodBlock; // Conditioning
   cooldown?: SimpleBlock;
 }
 

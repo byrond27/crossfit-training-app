@@ -26,3 +26,13 @@ export function exerciseName(id: string): string {
 export function exerciseDescription(id: string): string {
   return getExercise(id)?.description ?? "";
 }
+
+// URL de video demostrativo del ejercicio. Si el ejercicio tiene un video
+// curado (campo `media`) lo usa; si no, abre una búsqueda en YouTube por el
+// nombre en inglés (siempre funciona y muestra demostraciones relevantes).
+export function exerciseVideo(id: string): string {
+  const ex = getExercise(id);
+  if (ex?.media) return ex.media;
+  const q = encodeURIComponent(`${ex?.name ?? id} crossfit demo`);
+  return `https://www.youtube.com/results?search_query=${q}`;
+}

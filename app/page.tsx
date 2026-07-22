@@ -26,12 +26,20 @@ export default async function Home() {
 
   if (!club) redirect("/onboarding");
 
+  const { data: athletes } = await supabase
+    .from("athletes")
+    .select("id, name, profile_type, level, limitations")
+    .eq("club_id", club.id)
+    .eq("active", true)
+    .order("name");
+
   return (
     <div className="min-h-full">
       <AppHeader clubName={club.name} role={membership.role} userEmail={user.email ?? ""} />
-      <Generator clubId={club.id} />
+      {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+      <Generator clubId={club.id} athletes={(athletes ?? []) as any} />
       <footer className="no-print mx-auto max-w-7xl px-4 py-8 text-center text-xs text-slate-400">
-        BoxProgram · Motor de variedad y anti-repetición · Datos en Supabase
+        BoxProgram · Motor de variedad y anti-repetición
       </footer>
     </div>
   );

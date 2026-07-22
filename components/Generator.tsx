@@ -4,9 +4,18 @@ import { useEffect, useMemo, useState } from "react";
 import ConfigPanel from "@/components/ConfigPanel";
 import SessionDetail from "@/components/SessionDetail";
 import { generatePlan, regenerateWeek } from "@/lib/engine";
-import { FORMAT_LABEL } from "@/lib/labels";
+import { exportPlanToExcel } from "@/lib/excel";
+import { FORMAT_LABEL, PROFILE_LABEL } from "@/lib/labels";
 import { createClient } from "@/lib/supabase/client";
-import type { GenerationConfig, Plan, Session, WeekPlan } from "@/lib/types";
+import type { BodyArea, GenerationConfig, Level, Plan, Profile, Session, WeekPlan } from "@/lib/types";
+
+export interface AthleteOption {
+  id: string;
+  name: string;
+  profile_type: Profile;
+  level: string;
+  limitations: BodyArea[];
+}
 
 const DEFAULT_CONFIG: GenerationConfig = {
   profile: "class",
@@ -30,21 +39,40 @@ function firstTrainingId(week?: WeekPlan): string | null {
   return s?.id ?? week.sessions[0]?.id ?? null;
 }
 
-export default function Generator({ clubId }: { clubId: string }) {
+export default function Generator({
+  clubId,
+  athletes = [],
+}: {
+  clubId?: string;
+  athletes?: AthleteOption[];
+}) {
   const supabase = createClient();
   const [config, setConfig] = useState<GenerationConfig>(DEFAULT_CONFIG);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [activeWeek, setActiveWeek] = useState(0);
   const [activeDayId, setActiveDayId] = useState<string | null>(null);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [athleteId, setAthleteId] = useState("");
 
   const limitationAreas = useMemo(
-    () => Array.from(new Set(config.limitations.flatMap((l) => l.areas))),
-    [config.limitations]
+    () => Array.from(new Set((plan?.config ?? config).limitations.flatMap((l) => l.areas))),
+    [plan, config]
   );
 
-  const runGenerate = (cfg: GenerationConfig) => {
-    const withSeed = { ...cfg, seed: randomSeed() };
+  // Genera aplicando, si hay un alumno seleccionado, su perfil y limitaciones.
+  const doGenerate = (cfg: GenerationConfig, aId: string) => {
+    const athlete = athletes.find((a) => a.id === aId);
+    const eff: GenerationConfig = athlete
+      ? {
+          ...cfg,
+          profile: athlete.profile_type,
+          level: athlete.level as Level,
+          limitations: athlete.limitations?.length
+            ? [{ clientName: athlete.name, areas: athlete.limitations }]
+            : [],
+        }
+      : { ...cfg, level: undefined, limitations: [] };
+    const withSeed = { ...eff, seed: randomSeed() };
     const p = generatePlan(withSeed);
     setConfig(withSeed);
     setPlan(p);
@@ -53,8 +81,10 @@ export default function Generator({ clubId }: { clubId: string }) {
     setSaveMsg(null);
   };
 
+  const runGenerate = (cfg: GenerationConfig) => doGenerate(cfg, athleteId);
+
   useEffect(() => {
-    runGenerate(DEFAULT_CONFIG);
+    doGenerate(DEFAULT_CONFIG, "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -66,13 +96,17 @@ export default function Generator({ clubId }: { clubId: string }) {
   };
 
   const handleSave = async () => {
-    if (!plan) return;
+    if (!plan || !clubId) return;
     setSaveMsg("Guardando…");
+    const athlete = athletes.find((a) => a.id === athleteId);
     const { error } = await supabase.from("saved_programs").insert({
       club_id: clubId,
-      name: `Programación ${new Date().toLocaleDateString("es-EC")}`,
+      name: athlete ? `Programación · ${athlete.name}` : "Programación de clase",
       config: plan.config,
-      plan: plan,
+      plan,
+      scope: athlete ? "athlete" : "class",
+      athlete_id: athlete ? athlete.id : null,
+      session_date: new Date().toISOString().slice(0, 10),
     });
     setSaveMsg(error ? `Error: ${error.message}` : "Guardada ✓");
   };
@@ -90,29 +124,11 @@ export default function Generator({ clubId }: { clubId: string }) {
     });
   };
 
-  const handleSwap = (sessionId: string, itemIndex: number, newId: string) => {
-    mutateSession(sessionId, (s) => {
-      if (!s.wod) return s;
-      return {
-        ...s,
-        wod: {
-          ...s.wod,
-          scalings: s.wod.scalings.map((sc) => ({
-            ...sc,
-            items: sc.items.map((it, i) =>
-              i === itemIndex ? { ...it, exerciseId: newId } : it
-            ),
-          })),
-        },
-      };
-    });
-  };
-
-  const handleReps = (
+  const handleSwap = (
     sessionId: string,
     levelIndex: number,
     itemIndex: number,
-    reps: number
+    newId: string
   ) => {
     mutateSession(sessionId, (s) => {
       if (!s.wod) return s;
@@ -124,7 +140,37 @@ export default function Generator({ clubId }: { clubId: string }) {
             li === levelIndex
               ? {
                   ...sc,
-                  items: sc.items.map((it, i) => (i === itemIndex ? { ...it, reps } : it)),
+                  items: sc.items.map((it, i) =>
+                    i === itemIndex ? { ...it, exerciseId: newId } : it
+                  ),
+                }
+              : sc
+          ),
+        },
+      };
+    });
+  };
+
+  const handleQty = (
+    sessionId: string,
+    levelIndex: number,
+    itemIndex: number,
+    field: "reps" | "distance" | "calories",
+    value: number
+  ) => {
+    mutateSession(sessionId, (s) => {
+      if (!s.wod) return s;
+      return {
+        ...s,
+        wod: {
+          ...s.wod,
+          scalings: s.wod.scalings.map((sc, li) =>
+            li === levelIndex
+              ? {
+                  ...sc,
+                  items: sc.items.map((it, i) =>
+                    i === itemIndex ? { ...it, [field]: value } : it
+                  ),
                 }
               : sc
           ),
@@ -151,17 +197,45 @@ export default function Generator({ clubId }: { clubId: string }) {
 
       <section className="space-y-4">
         <div className="no-print flex flex-wrap items-center gap-2">
+          {athletes.length > 0 && (
+            <label className="flex items-center gap-1.5 text-sm font-medium text-slate-600">
+              Para:
+              <select
+                value={athleteId}
+                onChange={(e) => {
+                  setAthleteId(e.target.value);
+                  doGenerate(config, e.target.value);
+                }}
+                className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+              >
+                <option value="">Clase (general)</option>
+                {athletes.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {PROFILE_LABEL[a.profile_type]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button
             onClick={() => runGenerate(config)}
             className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             ↻ Nueva variación
           </button>
+          {clubId && (
+            <button
+              onClick={handleSave}
+              className="rounded-md border border-orange-300 px-3 py-1.5 text-sm font-medium text-orange-700 hover:bg-orange-50"
+            >
+              Guardar programación
+            </button>
+          )}
           <button
-            onClick={handleSave}
-            className="rounded-md border border-orange-300 px-3 py-1.5 text-sm font-medium text-orange-700 hover:bg-orange-50"
+            onClick={() => plan && exportPlanToExcel(plan)}
+            className="rounded-md border border-green-300 px-3 py-1.5 text-sm font-medium text-green-700 hover:bg-green-50"
           >
-            Guardar programación
+            Exportar Excel
           </button>
           <button
             onClick={() => window.print()}
@@ -236,7 +310,7 @@ export default function Generator({ clubId }: { clubId: string }) {
                   session={activeSession}
                   limitationAreas={limitationAreas}
                   onSwap={handleSwap}
-                  onReps={handleReps}
+                  onQty={handleQty}
                 />
               </div>
             )}
